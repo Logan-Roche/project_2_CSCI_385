@@ -8,7 +8,11 @@ execute:
   message: false
 ---
 
+This file imports the two raw data sources, cleans them, joins them, and saves one analysis-ready file to `data/clean/metro_tech.rds`.
+
 ## Setup
+
+Download both files manually and unzip them into `data/raw/` (BLS often blocks scripted downloads, so a browser download is the reliable way):
 
 - OEWS May 2025 metro file: <https://www.bls.gov/oes/special-requests/oesm25ma.zip>
 - BEA Regional Price Parities by metro: the `MARPP` zip from <https://apps.bea.gov/regional/downloadzip.htm>
@@ -22,40 +26,93 @@ library(janitor)
 ## Import
 
 ```{r}
-oews_raw <- read_excel("data/raw/oesm25ma/MSA_M2025_dl.xlsx") |> clean_names()
-rpp_raw  <- read_csv("data/raw/MARPP/MARPP_MSA_2008_2024.csv") |> clean_names()
+oews_path <- list.files("data/raw", pattern = "^MSA_M2025.*\\.xlsx$",
+                        recursive = TRUE, full.names = TRUE)
+rpp_path  <- list.files("data/raw", pattern = "^MARPP.*\\.csv$",
+                        recursive = TRUE, full.names = TRUE)
+
+# Read every OEWS column as text: BLS mixes numbers with the
+# symbols *, **, and # in the same columns, so I parse them myself below.
+oews_raw <- read_excel(oews_path[1], col_types = "text") |> clean_names()
+rpp_raw  <- read_csv(rpp_path[1], col_types = cols(.default = "c"),
+                     locale = locale(encoding = "latin1")) |> clean_names()
 ```
 
-## OEWS, May 2025 (metro areas, all occupations)
+### OEWS, May 2025 (metro areas, all occupations)
 
 ```{r}
 glimpse(oews_raw)
 ```
 
-## BEA Regional Price Parities (metro areas)
+### BEA Regional Price Parities (metro areas)
 
 ```{r}
 glimpse(rpp_raw)
 ```
 
-## Quick viability check
+## Clean OEWS
 
-How many metros actually report a median wage for software developers (SOC 15-1252)?
+OEWS uses symbols instead of numbers in some cells:
+
+- `*` and `**`: the estimate was suppressed (too few survey responses, or it would reveal a single employer).
+- `#`: the wage is above the reporting cap. The viability check found **0** top-coded software developer medians, so this never affects the median column.
+- `~`: a share under 0.5%.
+
+All of these become `NA`. The file also mixes metro areas (5-digit CBSA codes) with nonmetropolitan areas (longer codes). Nonmetro areas have no matching price index, so I keep metros only.
 
 ```{r}
-oews_raw |>
+to_num <- function(x) {
+  x <- if_else(x %in% c("*", "**", "#", "~"), NA_character_, x)
+  suppressWarnings(parse_number(x))
+}
+
+oews_metro <- oews_raw |>
+  mutate(area_num = suppressWarnings(as.numeric(area))) |>
+  filter(!is.na(area_num), area_num < 100000) |>   # metros only
+  mutate(cbsa = sprintf("%05d", area_num))
+
+# Software developers (SOC 15-1252)
+softdev <- oews_metro |>
   filter(occ_code == "15-1252") |>
-  mutate(a_median_num = suppressWarnings(parse_number(as.character(a_median)))) |>
-  summarise(
-    metros_total       = n(),
-    metros_with_median = sum(!is.na(a_median_num)),
-    metros_top_coded   = sum(as.character(a_median) == "#", na.rm = TRUE)
+  transmute(
+    cbsa, area_title, prim_state,
+    tot_emp      = to_num(tot_emp),
+    jobs_1000    = to_num(jobs_1000),
+    loc_quotient = to_num(loc_quotient),
+    a_median     = to_num(a_median),
+    a_pct10      = to_num(a_pct10)
   )
+
+# All occupations: total metro employment, used to build size_class
+metro_emp <- oews_metro |>
+  filter(occ_code == "00-0000") |>
+  transmute(cbsa, metro_emp = to_num(tot_emp))
 ```
 
-Which RPP lines are in the BEA file? (Used later to pick the all-items and housing rows.)
+## Clean BEA price parities
+
+The BEA file is wide (one column per year), the FIPS codes are padded with quotes and spaces, and there are footnote lines at the bottom. I keep the most recent year, keep the all-items and housing lines, and pivot so each metro is one row.
 
 ```{r}
-rpp_raw |>
-  distinct(line_code, description)
+year_cols   <- str_subset(names(rpp_raw), "^x\\d{4}$")
+latest_year <- max(year_cols)
+latest_year
+
+rpp <- rpp_raw |>
+  mutate(
+    cbsa        = str_remove_all(geo_fips, "[^0-9]"),
+    description = str_trim(description),
+    value       = suppressWarnings(parse_number(.data[[latest_year]]))
+  ) |>
+  filter(nchar(cbsa) == 5, cbsa != "00000") |>
+  mutate(measure = case_when(
+    str_detect(description, regex("all items", ignore_case = TRUE)) ~ "rpp_all",
+    str_detect(description, regex("housing",   ignore_case = TRUE)) ~ "rpp_housing"
+  )) |>
+  filter(!is.na(measure)) |>
+  select(cbsa, measure, value) |>
+  pivot_wider(names_from = measure, values_from = value)
+
+glimpse(rpp)
 ```
+
