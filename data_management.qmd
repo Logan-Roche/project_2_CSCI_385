@@ -116,3 +116,74 @@ rpp <- rpp_raw |>
 glimpse(rpp)
 ```
 
+## Join and track what is lost
+
+```{r}
+# Metros with software developer data but no BEA price index
+unmatched <- softdev |> anti_join(rpp, by = "cbsa")
+unmatched |> select(cbsa, area_title)
+```
+
+```{r}
+state_regions <- tibble(
+  prim_state = c(state.abb, "DC"),
+  region     = c(as.character(state.region), "South")
+) |>
+  mutate(region = recode(region, "North Central" = "Midwest"))
+
+joined <- softdev |>
+  inner_join(rpp, by = "cbsa") |>
+  left_join(metro_emp, by = "cbsa") |>
+  left_join(state_regions, by = "prim_state")
+
+metro <- joined |>
+  filter(!is.na(a_median), !is.na(jobs_1000), !is.na(rpp_all),
+         !is.na(region)) |>
+  mutate(
+    region     = factor(region, levels = c("South", "Midwest", "Northeast", "West")),
+    size_class = case_when(
+      metro_emp <  250000  ~ "Small",
+      metro_emp <= 1000000 ~ "Medium",
+      TRUE                 ~ "Large"
+    ),
+    size_class  = factor(size_class, levels = c("Small", "Medium", "Large")),
+    real_median = a_median / (rpp_all / 100),
+    real_pct10  = a_pct10  / (rpp_all / 100),
+    short_name  = str_remove(area_title, ",.*$") |> str_remove("-.*$")
+  )
+```
+
+A log of the row counts at each step, so the report can say exactly how many metros were dropped and why:
+
+```{r}
+prep_log <- tibble(
+  step = c(
+    "Metro areas with a software developer row in OEWS",
+    "...that report a median wage",
+    "...that also have a BEA price parity",
+    "Final analysis data (median, concentration, and price all present)"
+  ),
+  metros = c(
+    nrow(softdev),
+    sum(!is.na(softdev$a_median)),
+    nrow(filter(joined, !is.na(a_median))),
+    nrow(metro)
+  )
+)
+prep_log
+
+# Any missing values left in the analysis columns?
+metro |>
+  summarise(across(c(jobs_1000, region, size_class, a_median, a_pct10,
+                     rpp_all, rpp_housing, real_median), ~ sum(is.na(.x))))
+```
+
+## Save
+
+```{r}
+dir.create("data/clean", showWarnings = FALSE, recursive = TRUE)
+write_rds(metro,     "data/clean/metro_tech.rds")
+write_rds(prep_log,  "data/clean/prep_log.rds")
+write_rds(unmatched, "data/clean/unmatched.rds")
+write_rds(latest_year |> str_remove("x"), "data/clean/rpp_year.rds")
+```
