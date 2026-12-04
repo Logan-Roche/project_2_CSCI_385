@@ -1,0 +1,136 @@
+---
+title: "Where Does a Tech Paycheck Go the Furthest?"
+subtitle: "Software developer pay, tech concentration, and cost of living across U.S. metro areas"
+author: "Logan Roche"
+date: today
+bibliography: references.bib
+format:
+  pdf:
+    echo: false
+    number-sections: true
+    geometry: margin=1in
+    fontsize: 11pt
+    fig-width: 6.5
+    fig-height: 3.6
+  html:
+    echo: true
+    toc: true
+    number-sections: true
+    embed-resources: true
+    fig-width: 7
+    fig-height: 4
+execute:
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+library(tidyverse)
+library(gtsummary)
+library(scales)
+
+# Built by data_management.qmd (render that file first)
+metro     <- read_rds("data/clean/metro_tech.rds")
+prep_log  <- read_rds("data/clean/prep_log.rds")
+unmatched <- read_rds("data/clean/unmatched.rds")
+rpp_year  <- read_rds("data/clean/rpp_year.rds")
+
+theme_set(theme_minimal(base_size = 11))
+region_colors <- c(South = "#1b9e77", Midwest = "#d95f02",
+                   Northeast = "#7570b3", West = "#e7298a")
+
+# Helpers for numbers written into the text
+dol  <- function(x, acc = 1) dollar(x, accuracy = acc)
+num  <- function(x, d = 1) format(round(x, d), nsmall = d, big.mark = ",")
+pval <- function(p) if (p < 0.001) "p < 0.001" else paste0("p = ", format(round(p, 3), nsmall = 3))
+
+# gtsummary tables: kableExtra in the PDF, gt in the HTML
+show_tbl <- function(x, fit_width = FALSE) {
+  if (knitr::is_latex_output()) {
+    if (requireNamespace("kableExtra", quietly = TRUE)) {
+      out <- as_kable_extra(x, booktabs = TRUE, linesep = "")
+      if (fit_width) out <- kableExtra::kable_styling(out, latex_options = "scale_down")
+      out
+    } else {
+      as_kable(x)
+    }
+  } else {
+    as_gt(x)
+  }
+}
+
+n_metros <- nrow(metro)
+```
+
+# Introduction
+
+Every December and May, thousands of graduating computer science students decide where to send applications and which offer to accept. Most of them compare offers the way they are written: by the salary number. That number is misleading when the offers come from different cities. A software developer salary in the San Francisco Bay Area or Seattle is much higher than one in Kansas City or Raleigh, but rent, groceries, and services also cost much more there. A student who picks the bigger number could end up with less money left over each month, and a student who never looks outside the famous hubs could miss places where a developer's pay actually stretches the furthest.
+
+This problem belongs to new graduates like me (I finish my degree in December 2026), and to the campus career centers that advise them. It matters because a first job sets the starting point for future raises, and because moving is expensive and hard to undo. It also matters at a larger scale: if high-cost hubs do not pay enough extra to cover their prices, then the "go where the tech jobs are" advice that students often hear deserves a second look.
+
+The common intuition is that tech-heavy metros pay more because employers there compete for workers. The open question is whether that premium survives once prices are taken into account. This report answers the following research question:
+
+> **Is a metro area's concentration of software developer jobs (jobs per 1,000) associated with its cost-of-living-adjusted median annual wage for software developers, after accounting for census region and metro size?**
+
+The response is the *real* (price-adjusted) median wage. The main predictor is tech concentration, with census region and metro size as categorical controls. If concentration is strongly and positively associated with real pay, the hubs are worth their prices. If it is not, students should look closely at mid-sized and lower-cost metros, and the model's residuals can point to specific metros that pay more than expected.
+
+# Data source
+
+I combined two public U.S. government data sets, both downloaded as files from the agencies' websites and joined by metro area code. Both are federal works in the public domain.
+
+**Occupational Employment and Wage Statistics (OEWS), May 2025** [@bls_oews_2025]. OEWS is produced by the Bureau of Labor Statistics (BLS) together with state workforce agencies. It is a survey of employers, not workers: about 1.1 million nonfarm business establishments are sampled over a three-year cycle in six semiannual panels, and each reports how many employees it has in each occupation and what they are paid [@bls_oews_tech]. Employers respond by web, mail, email, phone, or in person. BLS collects it to give the public, businesses, and policymakers reliable estimates of employment and wages by occupation and place. I used the metropolitan-area file, where one row is one occupation in one metropolitan or nonmetropolitan area. Metro areas follow the 2023 Office of Management and Budget delineations. For this project I kept the rows for software developers (Standard Occupational Classification 15-1252, the occupation most CS graduates are hired into [@bls_ooh_softdev]) and the "all occupations" rows for total metro employment.
+
+**Regional Price Parities (RPPs), `r rpp_year`** [@bea_rpp]. RPPs are produced by the Bureau of Economic Analysis (BEA). They are not a new survey: BEA builds them from existing data, mainly price quotes collected by BLS for the Consumer Price Index and housing rents from the Census Bureau's American Community Survey. They exist so that incomes can be compared across places. An RPP of 100 equals the national average price level, so an RPP of 120 means prices are 20% above average. One row in the BEA file is one price measure (all items, goods, housing, utilities, other services) for one metro area, with one column per year.
+
+**One row in my final data set is one U.S. metro area**, describing the software developers who work there and the price level of that metro.
+
+Evaluating the data with the Data Collection Facts Label ideas from Project 1:
+
+- *Who and why:* both agencies are federal statistical agencies with published methods and no commercial stake in the results, which supports trust in the numbers.
+- *Coverage:* OEWS covers nonfarm employers only, so self-employed developers and freelancers are missing. Wages include base pay, commissions, and production bonuses, but leave out overtime, shift differentials, stock grants, and nonproduction bonuses such as signing and year-end bonuses. For big tech firms, that leaves out a large part of total compensation.
+- *Timing:* the OEWS estimates pool three years of survey panels, so they describe roughly 2022 to 2025 and lag behind fast changes in the job market. The price data are for `r rpp_year`, so the two sources line up in time only approximately.
+- *Suppression:* BLS withholds estimates that are unreliable or that could identify a single employer. This mostly removes small metros, so the data underrepresent places with few developers.
+
+# Data preparation
+
+All import and cleaning steps are in `data_management.qmd`, which saves one analysis-ready file. The main steps and the decisions behind them were:
+
+1. **Import as text.** OEWS mixes numbers with the symbols `*` and `**` (suppressed estimates), `#` (wage above the reporting cap), and `~` (a share under 0.5%) in the same columns. I read every column as text and converted the symbols to missing values before parsing numbers with `parse_number()`. No software developer median wage was top-coded, so no real values were lost to the `#` symbol.
+2. **Keep metro areas only.** The OEWS file also contains nonmetropolitan areas (groups of rural counties). BEA does not publish price parities for them, so they cannot be price-adjusted and were removed.
+3. **Reshape the BEA file.** The price file is wide (one column per year), and its FIPS codes are padded with quotation marks and spaces. I kept the most recent year (`r rpp_year`), stripped everything but digits from the codes, kept the all-items and housing lines, and used `pivot_wider()` so each metro became one row.
+4. **Join.** I joined the two sources on the 5-digit CBSA metro code with an `inner_join()`, and used `anti_join()` first to list the metros that did not match. `r nrow(unmatched)` metros with software developer data had no BEA price index: `r paste(unmatched$area_title, collapse = " and ")`. BEA does not publish price parities for Puerto Rico, so these metros could not be price-adjusted and were dropped.
+5. **Create new variables.** These are defined in @tbl-dict. The key step is the price adjustment, `real_median = a_median / (rpp_all / 100)`, which converts each metro's median wage into "average U.S. dollars." A $150,000 wage in a metro with an RPP of 125 is worth $120,000 at average prices. Region comes from the metro's primary state (Washington, DC is assigned to the South, as the Census Bureau does), and metro size comes from total employment across all occupations.
+6. **Missing values.** Metros missing the median wage, the concentration, or the price index were dropped rather than imputed. These are suppressed values, and their absence is not random (they are mostly small metros). Imputing them would invent wages for exactly the places the data know least about. @tbl-prep shows how many metros remained after each step.
+
+```{r}
+#| label: tbl-prep
+#| tbl-cap: "Number of metro areas remaining after each preparation step."
+prep_log |>
+  knitr::kable(col.names = c("Step", "Metro areas"), booktabs = TRUE,
+               format.args = list(big.mark = ","))
+```
+
+```{r}
+#| label: tbl-dict
+#| tbl-cap: "Variables used in the analysis. One row of the data is one metro area."
+tribble(
+  ~Variable,      ~Type,          ~Definition,
+  "real_median",  "Quantitative", "Response. Median annual wage divided by RPP/100 (average-U.S. dollars)",
+  "jobs_1000",    "Quantitative", "Main predictor. Software developer jobs per 1,000 jobs in the metro",
+  "region",       "Categorical",  "Census region of the metro's primary state (South, Midwest, Northeast, West)",
+  "size_class",   "Categorical",  "Total metro jobs: Small (< 250k), Medium (250k to 1M), Large (> 1M)",
+  "a_median",     "Quantitative", "Nominal (unadjusted) median annual wage for software developers",
+  "a_pct10",      "Quantitative", "10th percentile annual wage, a rough proxy for entry-level pay",
+  "real_pct10",   "Quantitative", "10th percentile wage divided by RPP/100",
+  "rpp_all",      "Quantitative", "Regional price parity, all items (U.S. = 100)",
+  "rpp_housing",  "Quantitative", "Regional price parity for housing rents (U.S. = 100)",
+  "tot_emp",      "Quantitative", "Number of software developers employed in the metro"
+) |>
+  knitr::kable(booktabs = TRUE) |>
+  (\(k) if (knitr::is_latex_output() && requireNamespace("kableExtra", quietly = TRUE))
+    kableExtra::column_spec(k, 3, width = "10cm") else k)()
+```
+
+The final data set has **`r n_metros` metro areas**, well above the 200 observations the project requires.
+
