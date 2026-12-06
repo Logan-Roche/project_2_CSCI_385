@@ -134,3 +134,92 @@ tribble(
 
 The final data set has **`r n_metros` metro areas**, well above the 200 observations the project requires.
 
+# Analysis methods
+
+**Descriptive summaries.** I start with a `tbl_summary()` table and histograms to see the typical values and spread of the key variables. Comparing the distribution of nominal and real wages shows how much the price adjustment changes the picture. A scatterplot of nominal wages against the price index checks whether pay rises one-for-one with prices. To measure that directly, I fit `log(a_median) ~ log(rpp_all)`. Its slope is an *elasticity*: a slope of 1 means wages rise in exact proportion to prices, and a slope below 1 means a 10% higher price level comes with less than a 10% higher wage. Logs are used here only because they turn "proportional" into a slope that can be compared to 1. This is a standard transformation from regression courses.
+
+**Bivariate comparisons.** A scatterplot of real wage against tech concentration, colored by region, shows the main relationship. Side-by-side boxplots show how real wages differ across regions and metro sizes. These are the right tools for a quantitative response with one quantitative and two categorical predictors.
+
+**Model.** The main model is multiple linear regression:
+
+$$\widehat{\text{real\_median}} = \beta_0 + \beta_1\,\text{jobs\_1000} + \beta_2\,\text{Midwest} + \beta_3\,\text{Northeast} + \beta_4\,\text{West} + \beta_5\,\text{Medium} + \beta_6\,\text{Large}$$
+
+Linear regression fits because the response is continuous and the question is about the association with one predictor *while holding others constant*. Region and size enter as indicator variables, with the South and Small metros as the reference groups. $\beta_1$ answers the research question directly: it is the expected difference in real median wage for metros that differ by one software developer job per 1,000, within the same region and size class. Region and size are included because both are plausible confounders. Large metros (and a few Western hubs such as San Jose and Seattle) tend to have both more tech jobs and different pay levels, so leaving them out could make concentration look more (or less) important than it is. I also fit the simple model `real_median ~ jobs_1000` to see how much the controls change the slope.
+
+**Evaluating fit.** I report R² and adjusted R², and I check the linear-model conditions with a residuals-versus-fitted plot (linearity and constant variance) and a histogram of residuals (approximate normality). To check how well the model predicts metros it has not seen, I randomly held out 20% of metros, fit the model on the other 80%, and compared its root mean squared error (RMSE) on the held-out metros with a baseline that predicts the training mean for every metro. Finally, I check for influential metros with Cook's distance and refit without the most influential one. All analysis was done in R with the tidyverse [@tidyverse] and gtsummary [@gtsummary], following the workflow in @r4ds.
+
+**Using the model.** A metro's residual (actual minus predicted real wage) shows whether it pays more or less than expected for its region, size, and tech concentration. Large positive residuals among metros with a real developer job market are the "hidden value" metros I recommend to new graduates.
+
+# Results
+
+## Univariate summaries
+
+```{r}
+#| label: tbl-summary
+#| tbl-cap: "Summary of the analysis variables across all metro areas, by census region. Values are median (Q1, Q3) or n (%). Wages are in thousands of dollars."
+metro |>
+  select(region, real_median, a_median, a_pct10, jobs_1000, rpp_all,
+         rpp_housing, size_class) |>
+  mutate(across(c(real_median, a_median, a_pct10), ~ .x / 1000)) |>
+  tbl_summary(
+    by = region,
+    label = list(
+      real_median ~ "Real median wage ($k)",
+      a_median    ~ "Nominal median wage ($k)",
+      a_pct10     ~ "10th percentile wage ($k)",
+      jobs_1000   ~ "Software dev jobs per 1,000",
+      rpp_all     ~ "Price parity, all items",
+      rpp_housing ~ "Price parity, housing",
+      size_class  ~ "Metro size"
+    ),
+    statistic = all_continuous() ~ "{median} ({p25}, {p75})",
+    digits = list(c(real_median, a_median, a_pct10) ~ 0,
+                  c(jobs_1000, rpp_all, rpp_housing) ~ 1),
+    missing = "no"
+  ) |>
+  add_overall() |>
+  modify_header(label ~ "**Variable**") |>
+  bold_labels() |>
+  show_tbl(fit_width = TRUE)
+```
+
+```{r}
+#| label: uni-stats
+nom_sd   <- sd(metro$a_median)
+real_sd  <- sd(metro$real_median)
+nom_med  <- median(metro$a_median)
+real_med <- median(metro$real_median)
+skew     <- function(x) mean((x - mean(x))^3) / sd(x)^3
+jobs_med <- median(metro$jobs_1000)
+jobs_max <- metro |> slice_max(jobs_1000, n = 1)
+n_west   <- sum(metro$region == "West")
+n_large  <- sum(metro$size_class == "Large")
+rpp_med  <- median(metro$rpp_all)
+rpp_top  <- metro |> group_by(region) |> summarise(m = median(rpp_all)) |> arrange(desc(m))
+sd_rpp   <- sd(metro$rpp_all)
+sd_house <- sd(metro$rpp_housing, na.rm = TRUE)
+```
+
+@tbl-summary describes the `r n_metros` metros. The typical (median) metro pays software developers `r dol(nom_med)` in nominal terms and `r dol(real_med)` after adjusting for prices. Tech concentration is low in most places: the median metro has `r num(jobs_med)` software developer jobs per 1,000 jobs, but `r jobs_max$short_name` has `r num(jobs_max$jobs_1000)`. Housing prices vary far more between metros than prices overall (standard deviation `r num(sd_house)` points for housing versus `r num(sd_rpp)` for all items), and the `r rpp_top$region[1]` has the highest typical price level (median RPP `r num(rpp_top$m[1])`). Only `r n_large` metros are classified as Large, so the large-metro group is small.
+
+```{r}
+#| label: fig-hist
+#| fig-cap: "Distribution of software developer median wages across metros, before and after adjusting for cost of living. Dashed lines mark the median of each distribution."
+#| fig-height: 4
+wage_long <- metro |>
+  select(cbsa, Nominal = a_median, `Real (price-adjusted)` = real_median) |>
+  pivot_longer(-cbsa, names_to = "type", values_to = "wage")
+
+wage_long |>
+  ggplot(aes(x = wage)) +
+  geom_histogram(binwidth = 5000, fill = "steelblue", color = "white") +
+  geom_vline(data = wage_long |> group_by(type) |> summarise(m = median(wage)),
+             aes(xintercept = m), linetype = "dashed") +
+  facet_wrap(~ type, ncol = 1) +
+  scale_x_continuous(labels = label_dollar(scale = 1e-3, suffix = "k")) +
+  labs(x = "Median annual wage for software developers",
+       y = "Number of metros")
+```
+
+@fig-hist compares the two versions of the response. The standard deviation of nominal median wages is `r dol(nom_sd)`, and after the price adjustment it is `r dol(real_sd)`. The adjustment `r if (real_sd < nom_sd) "narrows" else "widens"` the spread between metros. The real distribution `r if (real_med > nom_med) "sits to the right of" else "sits to the left of"` the nominal one, because the median metro has an RPP of `r num(rpp_med)`, `r if (rpp_med < 100) "below" else "above"` the national average of 100 (the national figure is weighted by population, so a few large, expensive metros pull it up). In both versions the mean sits slightly below the median, but this is not a sign of left skew. The nominal distribution has two clusters of metros (around \$100k to \$110k and \$120k to \$135k), and the large lower cluster pulls the mean down. Both distributions have a long right tail made up of a few very high-paying metros (skewness `r num(skew(metro$a_median), 2)` nominal and `r num(skew(metro$real_median), 2)` real): the highest nominal median is `r dol(max(metro$a_median) - nom_med)` above the median, while the lowest is only `r dol(nom_med - min(metro$a_median))` below it. The price adjustment shortens that tail.
+
