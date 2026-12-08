@@ -223,3 +223,62 @@ wage_long |>
 
 @fig-hist compares the two versions of the response. The standard deviation of nominal median wages is `r dol(nom_sd)`, and after the price adjustment it is `r dol(real_sd)`. The adjustment `r if (real_sd < nom_sd) "narrows" else "widens"` the spread between metros. The real distribution `r if (real_med > nom_med) "sits to the right of" else "sits to the left of"` the nominal one, because the median metro has an RPP of `r num(rpp_med)`, `r if (rpp_med < 100) "below" else "above"` the national average of 100 (the national figure is weighted by population, so a few large, expensive metros pull it up). In both versions the mean sits slightly below the median, but this is not a sign of left skew. The nominal distribution has two clusters of metros (around \$100k to \$110k and \$120k to \$135k), and the large lower cluster pulls the mean down. Both distributions have a long right tail made up of a few very high-paying metros (skewness `r num(skew(metro$a_median), 2)` nominal and `r num(skew(metro$real_median), 2)` real): the highest nominal median is `r dol(max(metro$a_median) - nom_med)` above the median, while the lowest is only `r dol(nom_med - min(metro$a_median))` below it. The price adjustment shortens that tail.
 
+## Does pay keep up with prices?
+
+```{r}
+#| label: elasticity
+fit_elast <- lm(log(a_median) ~ log(rpp_all), data = metro)
+elast     <- coef(fit_elast)[2]
+elast_ci  <- confint(fit_elast)[2, ]
+r_price   <- cor(metro$a_median, metro$rpp_all)
+```
+
+```{r}
+#| label: fig-price
+#| fig-cap: "Nominal median wage against the metro price level. The solid line is the least-squares fit. The dashed line shows what wages would be if they rose exactly in proportion to prices from the national median wage."
+nat_wage <- median(metro$a_median)
+metro |>
+  ggplot(aes(x = rpp_all, y = a_median)) +
+  geom_point(aes(color = region), alpha = 0.7) +
+  geom_smooth(method = "lm", se = FALSE, color = "black") +
+  geom_function(fun = function(x) nat_wage * x / 100, linetype = "dashed") +
+  scale_color_manual(values = region_colors) +
+  scale_y_continuous(labels = label_dollar(scale = 1e-3, suffix = "k")) +
+  labs(x = "Regional price parity, all items (U.S. = 100)",
+       y = "Nominal median wage", color = "Region")
+```
+
+@fig-price shows that higher-priced metros do pay more (correlation `r num(r_price, 2)`). The question for a job seeker is whether they pay *enough* more. The elasticity model estimates that a metro with a 10% higher price level pays software developers about `r num(10 * elast, 1)`% more (95% CI `r num(10 * elast_ci[1], 1)`% to `r num(10 * elast_ci[2], 1)`%). `r if (elast_ci[2] < 1) "Because the whole interval is below 10%, wages in expensive metros do not fully keep up with prices on average, so the typical expensive metro leaves a developer with less purchasing power." else if (elast_ci[1] > 1) "Because the whole interval is above 10%, wages in expensive metros more than keep up with prices on average." else "The interval includes 10%, so the data are consistent with wages rising roughly in step with prices on average."` Even so, the points scatter widely around both lines, so some expensive metros pay well beyond their prices and some cheap metros pay well below theirs.
+
+```{r}
+#| label: fig-dumbbell
+#| fig-cap: "The 15 metros with the highest nominal median wage for software developers. The gap between the dots is how much of the wage is absorbed by local prices. Numbers on the right are each metro's rank by real wage."
+#| fig-height: 4.6
+metro_ranked <- metro |>
+  mutate(nom_rank  = min_rank(desc(a_median)),
+         real_rank = min_rank(desc(real_median)))
+
+top_nom <- metro_ranked |> slice_min(nom_rank, n = 15)
+
+top_nom |>
+  mutate(short_name = fct_reorder(short_name, a_median)) |>
+  ggplot(aes(y = short_name)) +
+  geom_segment(aes(x = real_median, xend = a_median, yend = short_name),
+               color = "grey60") +
+  geom_point(aes(x = a_median, color = "Nominal"), size = 2.5) +
+  geom_point(aes(x = real_median, color = "Real (price-adjusted)"), size = 2.5) +
+  geom_text(aes(x = max(a_median) * 1.04, label = paste0("#", real_rank)),
+            size = 3, hjust = 0) +
+  scale_x_continuous(labels = label_dollar(scale = 1e-3, suffix = "k"),
+                     expand = expansion(mult = c(0.02, 0.08))) +
+  scale_color_manual(values = c("Nominal" = "grey30",
+                                "Real (price-adjusted)" = "steelblue")) +
+  labs(x = "Median annual wage", y = NULL, color = NULL) +
+  theme(legend.position = "top")
+
+top1 <- top_nom |> slice_min(nom_rank, n = 1)
+n_top15_still <- sum(top_nom$real_rank <= 15)
+```
+
+@fig-dumbbell is the comparison a graduating student actually faces. `r top1$short_name` has the highest nominal median (`r dol(top1$a_median)`), and after adjusting for prices it ranks #`r top1$real_rank` in real terms at `r dol(top1$real_median)`. Of the 15 highest-paying metros on paper, `r n_top15_still` are still in the top 15 once prices are accounted for. The long grey segments for the coastal hubs show how much of their premium goes to rent and other local costs.
+
