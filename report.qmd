@@ -282,3 +282,55 @@ n_top15_still <- sum(top_nom$real_rank <= 15)
 
 @fig-dumbbell is the comparison a graduating student actually faces. `r top1$short_name` has the highest nominal median (`r dol(top1$a_median)`), and after adjusting for prices it ranks #`r top1$real_rank` in real terms at `r dol(top1$real_median)`. Of the 15 highest-paying metros on paper, `r n_top15_still` are still in the top 15 once prices are accounted for. The long grey segments for the coastal hubs show how much of their premium goes to rent and other local costs.
 
+## Real wages, tech concentration, region, and size
+
+```{r}
+#| label: fig-scatter
+#| fig-cap: "Real median wage against software developer concentration. Each point is a metro, and lines are least-squares fits within each region. The five most tech-concentrated metros are labeled."
+#| fig-height: 4
+metro |>
+  ggplot(aes(x = jobs_1000, y = real_median, color = region)) +
+  geom_point(alpha = 0.6) +
+  geom_smooth(method = "lm", se = FALSE, linewidth = 0.8) +
+  geom_text(data = metro |> slice_max(jobs_1000, n = 5),
+            aes(label = short_name), size = 3, vjust = -0.8,
+            show.legend = FALSE) +
+  scale_color_manual(values = region_colors) +
+  scale_y_continuous(labels = label_dollar(scale = 1e-3, suffix = "k"),
+                     expand = expansion(mult = c(0.05, 0.12))) +
+  scale_x_continuous(expand = expansion(mult = c(0.02, 0.1))) +
+  labs(x = "Software developer jobs per 1,000 jobs",
+       y = "Real median wage", color = "Region")
+
+r_main <- cor(metro$jobs_1000, metro$real_median)
+```
+
+@fig-scatter shows the relationship at the center of the research question. The correlation between concentration and real wage is `r num(r_main, 2)`, a `r if (abs(r_main) < 0.3) "weak" else if (abs(r_main) < 0.6) "moderate" else "strong"` `r if (r_main > 0) "positive" else "negative"` association. Most metros are packed at low concentrations, and a handful of tech hubs stretch the x-axis to the right. Those few points have a lot of leverage on any fitted line, which I return to when checking the model. All four within-region lines slope upward, so the positive relationship shows up in every region, not just in the West. The West's line is stretched by San Jose, Seattle, and Boulder, which sit far to the right of every other metro.
+
+```{r}
+#| label: fig-box
+#| fig-cap: "Real median wage by census region and by metro size."
+#| fig-height: 3.6
+metro |>
+  select(real_median, Region = region, `Metro size` = size_class) |>
+  mutate(across(c(Region, `Metro size`), as.character)) |>
+  pivot_longer(-real_median, names_to = "grouping", values_to = "group") |>
+  mutate(group = factor(group, levels = c("South", "Midwest", "Northeast", "West",
+                                          "Small", "Medium", "Large"))) |>
+  ggplot(aes(x = group, y = real_median)) +
+  geom_boxplot(fill = "grey90", outlier.alpha = 0.5) +
+  facet_wrap(~ grouping, scales = "free_x") +
+  scale_y_continuous(labels = label_dollar(scale = 1e-3, suffix = "k")) +
+  labs(x = NULL, y = "Real median wage")
+
+grp_med <- metro |>
+  group_by(region) |>
+  summarise(m = median(real_median)) |>
+  arrange(desc(m))
+size_med <- metro |>
+  group_by(size_class) |>
+  summarise(m = median(real_median))
+```
+
+@fig-box shows the two control variables. By region, the `r grp_med$region[1]` has the highest median real wage (`r dol(grp_med$m[1])`) and the `r grp_med$region[4]` the lowest (`r dol(grp_med$m[4])`), The Midwest box sits clearly lower, but the other three regions overlap heavily, so region alone explains only part of the variation. By size, the median real wage is `r dol(size_med$m[1])` in small metros, `r dol(size_med$m[2])` in medium metros, and `r dol(size_med$m[3])` in large metros. Since large metros are also where tech jobs concentrate, this is the overlap the multiple regression needs to separate.
+
