@@ -334,3 +334,121 @@ size_med <- metro |>
 
 @fig-box shows the two control variables. By region, the `r grp_med$region[1]` has the highest median real wage (`r dol(grp_med$m[1])`) and the `r grp_med$region[4]` the lowest (`r dol(grp_med$m[4])`), The Midwest box sits clearly lower, but the other three regions overlap heavily, so region alone explains only part of the variation. By size, the median real wage is `r dol(size_med$m[1])` in small metros, `r dol(size_med$m[2])` in medium metros, and `r dol(size_med$m[3])` in large metros. Since large metros are also where tech jobs concentrate, this is the overlap the multiple regression needs to separate.
 
+## Model
+
+```{r}
+#| label: models
+fit_simple <- lm(real_median ~ jobs_1000, data = metro)
+fit_full   <- lm(real_median ~ jobs_1000 + region + size_class, data = metro)
+
+g_simple <- broom::glance(fit_simple)
+g_full   <- broom::glance(fit_full)
+
+b_simple <- coef(fit_simple)["jobs_1000"]
+b1       <- coef(fit_full)["jobs_1000"]
+b1_ci    <- confint(fit_full)["jobs_1000", ]
+b1_p     <- summary(fit_full)$coefficients["jobs_1000", "Pr(>|t|)"]
+iqr_jobs <- IQR(metro$jobs_1000)
+sigma_full <- g_full$sigma
+```
+
+```{r}
+#| label: tbl-model
+#| tbl-cap: "Multiple linear regression of real median wage (in dollars) on tech concentration, region, and metro size. Reference groups are the South and Small metros."
+fit_full |>
+  tbl_regression(
+    label = list(jobs_1000 ~ "Software dev jobs per 1,000",
+                 region ~ "Region", size_class ~ "Metro size"),
+    estimate_fun = ~ style_number(.x, digits = 0, big.mark = ","),
+    pvalue_fun   = ~ style_pvalue(.x, digits = 3)
+  ) |>
+  add_glance_table(include = c(r.squared, adj.r.squared, sigma, nobs)) |>
+  modify_header(label ~ "**Term**", estimate ~ "**Estimate ($)**") |>
+  show_tbl()
+```
+
+@tbl-model shows the fitted model. **Holding region and metro size constant, each additional software developer job per 1,000 is associated with a `r dol(abs(b1))` `r if (b1 > 0) "higher" else "lower"` real median wage** (95% CI `r dol(b1_ci[1])` to `r dol(b1_ci[2])`, `r pval(b1_p)`). On its own, one job per 1,000 is a small difference, so a more useful comparison is the interquartile range of concentration (`r num(iqr_jobs)` jobs per 1,000): a metro at the 75th percentile of concentration is predicted to pay about `r dol(abs(b1 * iqr_jobs))` `r if (b1 > 0) "more" else "less"` in real terms than one at the 25th percentile in the same region and size class. The association is `r if (b1_p < 0.05) "statistically significant at the 5% level" else "not statistically significant at the 5% level"`.
+
+Adding region and size changed the concentration slope from `r dol(b_simple)` in the simple model to `r dol(b1)`, so `r if (abs(b1) < abs(b_simple)) "part of the raw association was really a difference between regions and metro sizes" else "the controls did not explain away the association"`. The region and size coefficients are each compared to the reference group: for example, the Midwest coefficient means a Midwestern metro is predicted to pay about `r dol(abs(coef(fit_full)["regionMidwest"]))` `r if (coef(fit_full)["regionMidwest"] < 0) "less" else "more"` in real terms than a Southern metro of the same size and concentration. Of the controls, only the Midwest and Large-metro terms are clearly different from zero. Once concentration is accounted for, Western and Northeastern metros do not pay detectably differently in real terms from Southern ones.
+
+**How well does it fit?** The model explains `r percent(g_full$r.squared, 0.1)` of the variation in real wages (adjusted R² = `r num(g_full$adj.r.squared, 3)`), compared with `r percent(g_simple$r.squared, 0.1)` for concentration alone. The residual standard error is `r dol(sigma_full)`, which means a typical metro's real wage is about `r dol(sigma_full)` away from the model's prediction. That is large relative to the differences between metros a job seeker is weighing. Most of what makes a metro pay well in real terms is *not* captured by these three variables.
+
+```{r}
+#| label: fig-resid
+#| fig-cap: "Residual diagnostics for the multiple regression."
+#| fig-subcap:
+#|   - "Residuals against fitted values"
+#|   - "Distribution of residuals"
+#| layout-ncol: 2
+#| fig-width: 3.4
+#| fig-height: 3
+aug <- broom::augment(fit_full, data = metro)
+
+aug |>
+  ggplot(aes(x = .fitted, y = .resid)) +
+  geom_point(alpha = 0.5) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  scale_x_continuous(labels = label_dollar(scale = 1e-3, suffix = "k")) +
+  scale_y_continuous(labels = label_dollar(scale = 1e-3, suffix = "k")) +
+  labs(x = "Fitted real median wage", y = "Residual")
+
+aug |>
+  ggplot(aes(x = .resid)) +
+  geom_histogram(bins = 30, fill = "steelblue", color = "white") +
+  scale_x_continuous(labels = label_dollar(scale = 1e-3, suffix = "k")) +
+  labs(x = "Residual", y = "Number of metros")
+
+fan_cor  <- cor(abs(aug$.resid), aug$.fitted)
+resid_skew <- mean(aug$.resid) - median(aug$.resid)
+infl     <- aug |> slice_max(.cooksd, n = 1)
+fit_drop <- update(fit_full, data = filter(metro, cbsa != infl$cbsa))
+b1_drop  <- coef(fit_drop)["jobs_1000"]
+```
+
+@fig-resid checks the regression conditions. For linearity and constant variance, the residuals in the left panel should form an even band around zero with no curve. The correlation between the size of the residuals and the fitted values is `r num(fan_cor, 2)`, `r if (fan_cor > 0.2) "so the residuals fan out at higher fitted values: the model is less precise for higher-paying metros, and its confidence intervals are somewhat optimistic there" else "so there is no strong fanning pattern and the constant-variance condition looks reasonable"`. The residual histogram on the right is `r if (resid_skew > 0.1 * sigma_full) "right-skewed: a group of metros pays much more than the model predicts, which is exactly the hidden-value group discussed below" else if (resid_skew < -0.1 * sigma_full) "left-skewed: some metros pay much less than predicted" else "roughly symmetric in the middle, with a short right tail of a few metros that pay much more than predicted"`. With `r n_metros` metros, mild departures from normality matter little for the slope estimates.
+
+The most influential metro by Cook's distance is `r infl$short_name`. Refitting without it changes the concentration slope from `r dol(b1)` to `r dol(b1_drop)`. `r if (abs(b1_drop - b1) / abs(b1) > 0.25) "That is a large change for one metro, so the estimated slope depends heavily on a few tech hubs and should be read with caution." else "That is a modest change, so the conclusion does not hinge on a single metro."`
+
+```{r}
+#| label: holdout
+set.seed(385)
+test_idx <- sample(n_metros, size = round(0.2 * n_metros))
+train    <- metro[-test_idx, ]
+test     <- metro[test_idx, ]
+
+fit_train <- lm(real_median ~ jobs_1000 + region + size_class, data = train)
+pred      <- predict(fit_train, newdata = test)
+
+rmse_model    <- sqrt(mean((test$real_median - pred)^2))
+rmse_baseline <- sqrt(mean((test$real_median - mean(train$real_median))^2))
+r2_test       <- cor(test$real_median, pred)^2
+```
+
+```{r}
+#| label: fig-holdout
+#| fig-cap: "Predicted against actual real median wage for the 20% of metros held out from fitting. Points on the dashed line are predicted perfectly."
+#| fig-height: 3.4
+tibble(actual = test$real_median, predicted = pred, region = test$region) |>
+  ggplot(aes(x = predicted, y = actual, color = region)) +
+  geom_abline(linetype = "dashed") +
+  geom_point(alpha = 0.7) +
+  scale_color_manual(values = region_colors) +
+  scale_x_continuous(labels = label_dollar(scale = 1e-3, suffix = "k")) +
+  scale_y_continuous(labels = label_dollar(scale = 1e-3, suffix = "k")) +
+  labs(x = "Predicted real median wage", y = "Actual real median wage",
+       color = "Region")
+```
+
+To see how the model does on metros it has not seen, I fit it on a random 80% of metros and predicted the other `r nrow(test)`. @fig-holdout shows those predictions. The model's RMSE on the held-out metros is `r dol(rmse_model)`, compared with `r dol(rmse_baseline)` for simply guessing the average real wage for every metro, a `r percent(1 - rmse_model / rmse_baseline, 1)` reduction in error. The held-out R² is `r num(r2_test, 3)`, `r if (abs(r2_test - g_full$r.squared) < 0.1) "close to" else "noticeably different from"` the in-sample R², so the model `r if (abs(r2_test - g_full$r.squared) < 0.1) "does not appear to be overfitting" else "may perform differently on new metros than the in-sample numbers suggest, possibly because the few high-leverage tech hubs land in one split or the other"`. The model is better than nothing, but its predictions for any one metro are rough.
+
+```{r}
+#| label: entry-level
+fit_entry <- lm(real_pct10 ~ jobs_1000 + region + size_class,
+                data = filter(metro, !is.na(real_pct10)))
+b1_entry    <- coef(fit_entry)["jobs_1000"]
+b1_entry_p  <- summary(fit_entry)$coefficients["jobs_1000", "Pr(>|t|)"]
+n_entry     <- nobs(fit_entry)
+```
+
+**Entry-level check.** The median describes all software developers, including senior engineers. As a rough check for new graduates, I refit the same model with the price-adjusted 10th percentile wage as the response (`r n_entry` metros). The concentration slope is `r dol(b1_entry)` per job per 1,000 (`r pval(b1_entry_p)`), compared with `r dol(b1)` for the median. `r if (sign(b1_entry) == sign(b1)) "The direction is the same, so the main finding appears to hold for lower-paid developers too." else "The direction flips, so what is true for the typical developer may not hold for entry-level pay."`
+
