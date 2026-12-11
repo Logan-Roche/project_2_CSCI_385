@@ -452,3 +452,68 @@ n_entry     <- nobs(fit_entry)
 
 **Entry-level check.** The median describes all software developers, including senior engineers. As a rough check for new graduates, I refit the same model with the price-adjusted 10th percentile wage as the response (`r n_entry` metros). The concentration slope is `r dol(b1_entry)` per job per 1,000 (`r pval(b1_entry_p)`), compared with `r dol(b1)` for the median. `r if (sign(b1_entry) == sign(b1)) "The direction is the same, so the main finding appears to hold for lower-paid developers too." else "The direction flips, so what is true for the typical developer may not hold for entry-level pay."`
 
+## Hidden-value metros
+
+```{r}
+#| label: tbl-hidden
+#| tbl-cap: "The ten metros with at least 1,000 software developers whose real median wage is furthest above what the model predicts for their region, size, and tech concentration."
+hidden <- aug |>
+  filter(tot_emp >= 1000) |>
+  slice_max(.resid, n = 10) |>
+  transmute(
+    Metro                 = area_title,
+    `Developers`          = comma(tot_emp),
+    `Nominal median`      = dol(a_median),
+    `Price parity`        = num(rpp_all),
+    `Real median`         = dol(real_median),
+    `Above prediction by` = dol(.resid)
+  )
+
+hidden |>
+  knitr::kable(booktabs = TRUE) |>
+  (\(k) if (knitr::is_latex_output() && requireNamespace("kableExtra", quietly = TRUE))
+    kableExtra::column_spec(k, 1, width = "5.5cm") else k)()
+n_big_metros <- sum(metro$tot_emp >= 1000, na.rm = TRUE)
+```
+
+The model's residuals turn the analysis into something a student can use. @tbl-hidden lists the metros whose real median wage is furthest above the model's prediction. I limited it to the `r n_big_metros` metros with at least 1,000 software developers, because a metro with a high median but only a few dozen developer jobs is not a realistic job market for a new graduate, and its estimate is less reliable. The top of the list is `r hidden$Metro[1]`, where developers earn `r hidden[["Above prediction by"]][1]` more in real terms than the model expects.
+
+# Conclusion
+
+I asked whether a metro's concentration of software developer jobs is associated with its cost-of-living-adjusted median wage for software developers, after accounting for region and metro size. Across `r n_metros` U.S. metro areas, the answer is that **concentration is `r if (b1 > 0) "positively" else "negatively"` associated with real pay** (`r dol(b1)` per additional job per 1,000, `r pval(b1_p)`), but the association is `r if (abs(b1 * iqr_jobs) < sigma_full / 2) "small compared with the differences between individual metros" else "meaningful in size"`. The model with concentration, region, and size explains `r percent(g_full$r.squared, 1)` of the variation in real wages and leaves a typical prediction error of about `r dol(sigma_full)`.
+
+The price adjustment matters, but not in the way I expected. A 10% higher price level comes with about a `r num(10 * elast, 1)`% higher wage, so on average software developer pay more than keeps up with prices, and `r top1$short_name` is still the top metro in real terms. What the adjustment does change is everything below the very top: it narrows the spread between metros, drops several high-cost metros out of the top 15, and lifts some lower-cost metros above where their salaries alone would place them. Region also matters: the South has the highest typical real wage, and Midwestern metros pay noticeably less than similar Southern ones. These are associations across metros, not causal effects: the data cannot say that adding tech jobs to a metro would raise its wages, or that any individual developer would earn the median by moving there.
+
+# Recommendations
+
+For a graduating CS student choosing where to apply:
+
+1. **Compare offers in real terms, not by the headline number.** Divide each salary by the metro's price parity divided by 100 before comparing. This is the single most useful takeaway, and it does not depend on the model.
+2. **The top hubs are still worth considering, but they are not the only good deal.** The highest-paying hubs keep much of their lead after adjusting for prices (`r top1$short_name` stays #1), so this analysis does not say to avoid them. But their real advantage is smaller than salary listings suggest, and `r 15 - n_top15_still` of the 15 highest-paying metros on paper fall out of the top 15 in real terms. A student who is not set on a specific employer should add some of the metros in @tbl-hidden to their search, since they pay well above what their size and tech concentration would predict.
+3. **Treat the hidden-value list as a starting point, not a ranking.** Given the model's typical error of `r dol(sigma_full)`, small differences between metros are not meaningful. I am fairly confident in the broad message that real pay varies widely and is only moderately tied to how "techy" a metro is. I am much less confident in the exact order of any specific list.
+
+For career centers, the same advice applies: show students price-adjusted comparisons by default.
+
+# Limitations
+
+- **Validity of the response for new graduates.** The median describes all software developers, most of whom are experienced. The 10th percentile is only a rough stand-in for entry-level pay. A survey of actual new-graduate offers would measure the right thing more directly.
+- **Missing compensation.** OEWS reports base wages and excludes stock grants and most bonuses. At large tech companies, which cluster in the hubs, these can be a large share of pay, so real compensation in the hubs is likely understated. This biases the analysis against the hubs.
+- **Cost of living for the wrong household.** RPPs average prices across all households. A young renter spends a larger share on housing than average, and housing is where metros differ most, so the all-items RPP probably understates how expensive the hubs are for a new graduate. This bias works in the opposite direction from the one above, and I cannot tell which is larger.
+- **Reliability and timing.** OEWS pools survey responses over three years, and small-metro estimates have large sampling error. The price data are for a single year that does not exactly match the wage data.
+- **Missing metros.** Suppressed estimates were dropped, not imputed. They are mostly small metros, so the results describe metros with an established developer workforce.
+- **Model limits.** The model is linear and leaves most of the variation unexplained. A handful of high-concentration hubs have high leverage. The estimates are cross-sectional associations and cannot show causation. Industry mix (for example, finance or defense employers), remote work, and state income taxes all plausibly affect real pay and are not in the model.
+- **Future work.** Adding state income tax rates and using the housing price parity with a renter's budget weights would make "real wage" closer to what a graduate actually keeps. Repeating the analysis with earlier OEWS releases would show whether the hidden-value metros are stable over time.
+
+# Ethics and privacy
+
+Both data sets are aggregate statistics published by federal agencies. No row describes an individual person, so there is no personal data to protect, and I did not collect any data myself. Privacy was handled upstream: BLS suppresses any estimate that could reveal a single employer's wages or that rests on too few responses. I respected that by treating suppressed values as missing instead of trying to back them out from other cells or impute them.
+
+The main ethical risk is in how the results could be used. A ranked list of "best value" metros looks more precise than it is, and a student could make a costly move based on small differences that are within the model's error. I addressed this by limiting the list to metros with a real developer job market, by stating the model's typical error next to the recommendation, and by framing the list as a starting point. A second risk is an ecological fallacy: a metro's median wage does not predict what a particular person, especially a new graduate, will be offered. Finally, real-wage rankings ignore things that matter a great deal to people, such as family, community, and safety, and should not be read as a judgment that one place is better to live in than another.
+
+# AI Disclosure
+In my proposal, I said I planned to use LLMs to confirm my understanding of topics and to help with cross-cutting concerns like grammar and accuracy. I did use Claude (Anthropic) that way. I asked it to explain concerps such as skewness, confidence intervals, and model diagostics, and to proofread my writing. 
+
+# References {.unnumbered}
+
+::: {#refs}
+:::
