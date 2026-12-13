@@ -1,0 +1,55 @@
+---
+title: "Where Does a Tech Paycheck Go the Furthest?"
+subtitle: "Software developer pay vs. cost of living in U.S. metros"
+author: "Logan Roche"
+format:
+  revealjs:
+    theme: simple
+    slide-number: true
+    embed-resources: true
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+library(tidyverse)
+library(scales)
+metro <- read_rds("data/clean/metro_tech.rds")
+fit   <- lm(real_median ~ jobs_1000 + region + size_class, data = metro)
+aug   <- broom::augment(fit, data = metro)
+theme_set(theme_minimal(base_size = 18))
+region_colors <- c(South = "#1b9e77", Midwest = "#d95f02",
+                   Northeast = "#7570b3", West = "#e7298a")
+```
+
+## The problem
+
+- New CS grads compare job offers by the **salary number**
+- But a $150k offer in a costly hub and a $115k offer in a cheaper metro aren't comparable
+- **Question:** is a metro's concentration of software developer jobs associated with its **cost-of-living-adjusted** median developer wage, after accounting for region and metro size?
+
+::: aside
+Data: BLS OEWS May 2025 (wages, jobs) + BEA Regional Price Parities. One row = one metro (`r nrow(metro)` metros).
+:::
+
+## Top-paying metros on paper vs. in real terms
+
+```{r}
+#| fig-width: 11
+#| fig-height: 5.5
+metro |>
+  mutate(real_rank = min_rank(desc(real_median))) |>
+  slice_max(a_median, n = 12) |>
+  mutate(short_name = fct_reorder(short_name, a_median)) |>
+  ggplot(aes(y = short_name)) +
+  geom_segment(aes(x = real_median, xend = a_median, yend = short_name), color = "grey60") +
+  geom_point(aes(x = a_median, color = "Nominal"), size = 4) +
+  geom_point(aes(x = real_median, color = "Real (price-adjusted)"), size = 4) +
+  scale_x_continuous(labels = label_dollar(scale = 1e-3, suffix = "k")) +
+  scale_color_manual(values = c("Nominal" = "grey30", "Real (price-adjusted)" = "steelblue")) +
+  labs(x = "Median annual wage, software developers", y = NULL, color = NULL) +
+  theme(legend.position = "top")
+```
+
