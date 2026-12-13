@@ -53,3 +53,45 @@ metro |>
   theme(legend.position = "top")
 ```
 
+## Tech concentration vs. real pay
+
+```{r}
+#| fig-width: 11
+#| fig-height: 5.5
+metro |>
+  ggplot(aes(jobs_1000, real_median, color = region)) +
+  geom_point(alpha = 0.6, size = 2.5) +
+  geom_smooth(aes(group = 1), method = "lm", se = FALSE, color = "black") +
+  scale_color_manual(values = region_colors) +
+  scale_y_continuous(labels = label_dollar(scale = 1e-3, suffix = "k")) +
+  labs(x = "Software developer jobs per 1,000 jobs", y = "Real median wage", color = "Region")
+```
+
+```{r}
+b1 <- coef(fit)["jobs_1000"]; r2 <- summary(fit)$r.squared
+```
+
+Model: `r dollar(b1, 1)` real wage per extra dev job per 1,000, holding region and size fixed. R² = `r number(r2, 0.01)`.
+
+## Recommendation
+
+- **Compare offers in real terms:** salary ÷ (price parity ÷ 100)
+- Top hubs still pay the most in real terms, but the gap is smaller than salary listings suggest
+- Hidden-value metros (pay above what the model predicts, 1,000+ developers):
+
+```{r}
+aug |>
+  filter(tot_emp >= 1000) |>
+  slice_max(.resid, n = 5) |>
+  transmute(Metro = short_name, `Real median` = dollar(real_median, 1),
+            `Above prediction` = dollar(.resid, 1)) |>
+  knitr::kable()
+```
+
+## Limitation
+
+- OEWS wages leave out **stock and signing/year-end bonuses**, which matter most at big tech firms in the hubs
+- Price parities reflect an **average household**, not a young renter
+- Medians describe all developers, not new-grad offers
+
+**Bottom line:** use real wages to widen your search, but don't treat small differences between metros as meaningful.
