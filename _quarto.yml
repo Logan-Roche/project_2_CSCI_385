@@ -1,0 +1,30 @@
+project:
+  type: website
+  output-dir: docs
+  render:
+    - index.qmd
+    - report.qmd
+    - presentation.qmd
+  resources:
+    - data_management.pdf
+
+website:
+  title: "Tech Paycheck"
+  site-url: https://logan-roche.github.io/project_2_CSCI_385/
+  repo-url: https://github.com/Logan-Roche/project_2_CSCI_385
+  navbar:
+    left:
+      - href: index.qmd
+        text: Home
+      - href: report.qmd
+        text: Report
+      - href: presentation.qmd
+        text: Slides
+      - href: data_management.pdf
+        text: Data Management
+    right:
+      - icon: github
+        href: https://github.com/Logan-Roche/project_2_CSCI_385
+        aria-label: GitHub repository
+  page-footer:
+    center: "Logan Roche · CSCI 385 Project 2"

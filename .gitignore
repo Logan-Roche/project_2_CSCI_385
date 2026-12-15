@@ -40,8 +40,9 @@ vignettes/*.pdf
 .Renviron
 .env
 
-# pkgdown site
-docs/
+# Quarto cache (the rendered site in docs/ is committed)
+/.quarto/
+
 
 # translation temp files
 po/*~
@@ -54,3 +55,5 @@ rsconnect/
 project_2_CSCI_385.Rproj
 data/
 
+
+**/*.quarto_ipynb

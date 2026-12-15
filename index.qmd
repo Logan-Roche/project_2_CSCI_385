@@ -1,0 +1,26 @@
+---
+title: "Where Does a Tech Paycheck Go the Furthest?"
+subtitle: "Software developer pay vs. cost of living in U.S. metros"
+author: "Logan Roche"
+format:
+  html:
+    toc: false
+---
+
+New computer science graduates usually compare job offers by the salary number. But a $150k offer in a costly tech hub and a $115k offer in a cheaper metro aren't directly comparable until you adjust for local prices.
+
+This project asks:
+
+> **Is a metro area's concentration of software developer jobs associated with its cost-of-living-adjusted median wage for software developers, after accounting for census region and metro size?**
+
+It combines the BLS **Occupational Employment and Wage Statistics** (May 2025) with the BEA **Regional Price Parities** (2024) to compare what developer pay is actually worth in each U.S. metro.
+
+## Read the project
+
+- **[Full report](report.qmd)**: data, methods, regression model, the "hidden-value" metros, and limitations. A PDF version is linked from the report page.
+- **[Slides](presentation.qmd)**: the short version of the findings.
+- **[Data management](data_management.pdf)** (PDF): how the raw files were imported and checked.
+
+## The takeaway
+
+Compare offers in **real terms**: divide each salary by the metro's price parity divided by 100. The top tech hubs still pay well after that adjustment, but their lead is smaller than salary listings suggest, and several lower-cost metros pay more than their size and tech concentration would predict.
