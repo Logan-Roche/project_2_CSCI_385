@@ -73,7 +73,7 @@ b1 <- coef(fit)["jobs_1000"]; r2 <- summary(fit)$r.squared
 
 Model: `r dollar(b1, 1)` real wage per extra dev job per 1,000, holding region and size fixed. R² = `r number(r2, 0.01)`.
 
-## Recommendation
+## Recommendation {.smaller}
 
 - **Compare offers in real terms:** salary ÷ (price parity ÷ 100)
 - Top hubs still pay the most in real terms, but the gap is smaller than salary listings suggest
